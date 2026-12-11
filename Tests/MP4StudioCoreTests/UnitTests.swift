@@ -85,6 +85,54 @@ struct UnitTests {
         #expect(TMDBClient.imageURL("/a.jpg").absoluteString == "https://image.tmdb.org/t/p/w342/a.jpg")
     }
 
+    @Test func tmdbMovieDetails() throws {
+        let json = #"{"title":"Heat","release_date":"1995-12-15","overview":"A crew.","genres":[{"name":"Crime"},{"name":"Drama"}],"credits":{"cast":[{"name":"Al Pacino"},{"name":"Robert De Niro"}],"crew":[{"name":"Michael Mann","job":"Director","department":"Directing"},{"name":"Michael Mann","job":"Writer","department":"Writing"},{"name":"Art Linson","job":"Producer","department":"Production"},{"name":"Michael Mann","job":"Producer","department":"Production"}]},"release_dates":{"results":[{"iso_3166_1":"GB","release_dates":[{"certification":"15","type":3}]},{"iso_3166_1":"US","release_dates":[{"certification":"","type":4},{"certification":"R","type":3}]}]}}"#
+        let f = try TMDBClient.parseMovie(Data(json.utf8))
+        #expect(f.kind == .movie && f.title == "Heat" && f.year == "1995" && f.genre == "Crime")
+        #expect(f.shortDescription == "A crew." && f.longDescription == "A crew.")
+        #expect(f.cast == "Al Pacino, Robert De Niro" && f.directors == "Michael Mann")
+        #expect(f.screenwriters == "Michael Mann" && f.producers == "Art Linson, Michael Mann")
+        #expect(f.ratingID == "mpaa|R")
+    }
+
+    @Test func tmdbEpisodeDetails() throws {
+        let show = #"{"name":"The Wire","first_air_date":"2002-06-02","overview":"Baltimore.","genres":[{"name":"Drama"}],"networks":[{"name":"HBO"}],"credits":{"cast":[{"name":"Dominic West"}],"crew":[]},"content_ratings":{"results":[{"iso_3166_1":"US","rating":"TV-MA"}]}}"#
+        let episode = #"{"name":"Hamsterdam","overview":"Bunny's plan.","air_date":"2004-10-10","season_number":3,"episode_number":4,"crew":[{"name":"Ernest Dickerson","job":"Director"},{"name":"George Pelecanos","job":"Teleplay"}]}"#
+        let f = try TMDBClient.parseShow(Data(show.utf8), episode: Data(episode.utf8), season: 3, episodeNumber: 4)
+        #expect(f.kind == .tvShow && f.tvShow == "The Wire" && f.title == "Hamsterdam" && f.year == "2004")
+        #expect(f.tvSeason == "3" && f.tvEpisodeNumber == "4" && f.tvEpisodeID == "S03E04" && f.tvNetwork == "HBO")
+        #expect(f.longDescription == "Bunny's plan." && f.ratingID == "us-tv|TV-MA" && f.cast == "Dominic West")
+        #expect(f.directors == "Ernest Dickerson" && f.screenwriters == "George Pelecanos")
+
+        let showOnly = try TMDBClient.parseShow(Data(show.utf8), episode: nil, season: nil, episodeNumber: nil)
+        #expect(showOnly.title == "The Wire" && showOnly.longDescription == "Baltimore." && showOnly.tvEpisodeID == "")
+    }
+
+    @Test func metadataFillAndDescriptions() {
+        var f = MetadataFields()
+        f.title = "Mine"
+        var found = MetadataFields()
+        found.kind = .tvShow
+        found.title = "Theirs"
+        found.genre = "Drama"
+        f.fill(from: found, overwrite: false)
+        #expect(f.title == "Mine" && f.genre == "Drama" && f.kind == .tvShow)
+        f.fill(from: found, overwrite: true)
+        #expect(f.title == "Theirs")
+
+        f.setDescriptions(String(repeating: "word ", count: 80))
+        #expect(f.shortDescription.count <= 255 && f.shortDescription.hasSuffix("word…") && f.longDescription.count == 399)
+    }
+
+    @Test func fileNameGuesses() {
+        #expect(FileNameGuess(fileName: "The.Wire.S03E04.720p.mkv") == FileNameGuess(title: "The Wire", season: 3, episode: 4))
+        #expect(FileNameGuess(fileName: "Doctor Who (2005) - s01e02 - The End.mp4") == FileNameGuess(title: "Doctor Who", year: "2005", season: 1, episode: 2))
+        #expect(FileNameGuess(fileName: "Frasier 3x07.m4v") == FileNameGuess(title: "Frasier", season: 3, episode: 7))
+        #expect(FileNameGuess(fileName: "Heat (1995).mp4") == FileNameGuess(title: "Heat", year: "1995"))
+        #expect(FileNameGuess(fileName: "Blade.Runner.2049.2017.1080p.BluRay.mkv") == FileNameGuess(title: "Blade Runner 2049", year: "2017"))
+        #expect(FileNameGuess(fileName: "home_movie.mp4") == FileNameGuess(title: "home movie"))
+    }
+
     @Test func selectionRules() throws {
         let json = """
         {"streams":[{"index":0,"codec_type":"video","codec_name":"h264"},

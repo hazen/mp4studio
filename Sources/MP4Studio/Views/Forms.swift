@@ -166,10 +166,17 @@ struct MetadataForm: View {
     @Binding var fields: MetadataFields
     /// Existing artwork in the file, shown when no new image is chosen.
     var existingArtwork: NSImage?
+    /// The file being tagged, so an online lookup can start from its name.
+    var fileURL: URL?
+    @State private var lookingUp = false
 
     var body: some View {
         Form {
             Section {
+                LabeledContent("Fill in from The Movie Database") {
+                    Button("Look Up Online…") { lookingUp = true }
+                        .help("Search TMDB for this movie or episode and fill in its details and artwork")
+                }
                 Picker("Media type", selection: $fields.kind) {
                     ForEach(MediaKind.allCases) { Text($0.label).tag($0) }
                 }
@@ -208,19 +215,28 @@ struct MetadataForm: View {
                 TextField("Producers", text: $fields.producers)
             }
             Section("Artwork") {
-                ArtworkWell(fields: $fields, existing: existingArtwork)
+                ArtworkWell(fields: $fields, existing: existingArtwork, fileURL: fileURL)
             }
         }
         .formStyle(.grouped)
+        .sheet(isPresented: $lookingUp) {
+            let current = ArtworkWell.image(fields, existing: existingArtwork)
+            // Artwork is only replaced by default when there isn't any yet.
+            OnlineLookupSheet(fields: $fields, current: current, fileURL: fileURL,
+                              applyDetails: true, applyArtwork: current == nil)
+        }
     }
 }
 
 struct ArtworkWell: View {
     @Binding var fields: MetadataFields
     var existing: NSImage?
+    var fileURL: URL?
     @State private var searching = false
 
-    var image: NSImage? {
+    var image: NSImage? { Self.image(fields, existing: existing) }
+
+    static func image(_ fields: MetadataFields, existing: NSImage?) -> NSImage? {
         if fields.removeArtwork { return nil }
         if let path = fields.artworkPath { return NSImage(contentsOfFile: path) }
         return existing
@@ -262,7 +278,7 @@ struct ArtworkWell: View {
             }
         }
         .sheet(isPresented: $searching) {
-            ArtworkSearchSheet(fields: $fields, current: image)
+            OnlineLookupSheet(fields: $fields, current: image, fileURL: fileURL, applyDetails: false, applyArtwork: true)
         }
     }
 }

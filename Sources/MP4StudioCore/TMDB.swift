@@ -137,3 +137,210 @@ public struct TMDBClient: Sendable {
         return posters.sorted { (rank($0), -$0.votes) < (rank($1), -$1.votes) }
     }
 }
+
+// MARK: Details
+
+extension TMDBClient {
+    /// Tags for a movie, or for a show and (when season and episode are given) one of its episodes.
+    public func details(for result: SearchResult, season: Int? = nil, episode: Int? = nil) async throws -> MetadataFields {
+        switch result.type {
+        case .movie:
+            let data = try await get("movie/\(result.id)", [URLQueryItem(name: "append_to_response", value: "credits,release_dates")])
+            return try Self.parseMovie(data)
+        case .tv:
+            let show = try await get("tv/\(result.id)", [URLQueryItem(name: "append_to_response", value: "credits,content_ratings")])
+            var episodeData: Data?
+            if let season, let episode {
+                episodeData = try await get("tv/\(result.id)/season/\(season)/episode/\(episode)", [])
+            }
+            return try Self.parseShow(show, episode: episodeData, season: season, episodeNumber: episode)
+        }
+    }
+
+    fileprivate struct Named: Decodable { let name: String }
+    fileprivate struct Credits: Decodable {
+        struct Person: Decodable { let name: String; let job: String?; let department: String? }
+        let cast: [Person]?
+        let crew: [Person]?
+    }
+
+    static let castLimit = 10
+    static let writingJobs: Set<String> = ["Screenplay", "Writer", "Teleplay", "Story", "Novel", "Author"]
+
+    static func parseMovie(_ data: Data) throws -> MetadataFields {
+        struct Body: Decodable {
+            struct Releases: Decodable {
+                struct Country: Decodable {
+                    struct Release: Decodable { let certification: String?; let type: Int? }
+                    let iso_3166_1: String
+                    let release_dates: [Release]
+                }
+                let results: [Country]
+            }
+            let title: String?
+            let release_date: String?
+            let overview: String?
+            let genres: [Named]?
+            let credits: Credits?
+            let release_dates: Releases?
+        }
+        let body = try JSONDecoder().decode(Body.self, from: data)
+        var f = MetadataFields()
+        f.kind = .movie
+        f.title = body.title ?? ""
+        f.year = String((body.release_date ?? "").prefix(4))
+        f.genre = body.genres?.first?.name ?? ""
+        f.setDescriptions(body.overview ?? "")
+        f.applyCredits(body.credits)
+        // Prefer the US theatrical certification (type 3), then any other US one.
+        let us = body.release_dates?.results.first { $0.iso_3166_1 == "US" }?.release_dates ?? []
+        let certs = us.sorted { ($0.type == 3 ? 0 : 1) < ($1.type == 3 ? 0 : 1) }.compactMap(\.certification).filter { !$0.isEmpty }
+        if let cert = certs.first { f.ratingID = rating(system: "mpaa", label: cert)?.id ?? "" }
+        return f
+    }
+
+    static func parseShow(_ show: Data, episode: Data?, season: Int?, episodeNumber: Int?) throws -> MetadataFields {
+        struct Show: Decodable {
+            struct Ratings: Decodable {
+                struct Rating: Decodable { let iso_3166_1: String; let rating: String }
+                let results: [Rating]
+            }
+            let name: String?
+            let first_air_date: String?
+            let overview: String?
+            let genres: [Named]?
+            let networks: [Named]?
+            let credits: Credits?
+            let content_ratings: Ratings?
+        }
+        struct Episode: Decodable {
+            let name: String?
+            let overview: String?
+            let air_date: String?
+            let season_number: Int?
+            let episode_number: Int?
+            let crew: [Credits.Person]?
+        }
+        let s = try JSONDecoder().decode(Show.self, from: show)
+        var f = MetadataFields()
+        f.kind = .tvShow
+        f.tvShow = s.name ?? ""
+        f.title = s.name ?? ""
+        f.year = String((s.first_air_date ?? "").prefix(4))
+        f.genre = s.genres?.first?.name ?? ""
+        f.tvNetwork = s.networks?.first?.name ?? ""
+        f.setDescriptions(s.overview ?? "")
+        f.applyCredits(s.credits)
+        if let r = s.content_ratings?.results.first(where: { $0.iso_3166_1 == "US" }) {
+            f.ratingID = rating(system: "us-tv", label: r.rating)?.id ?? ""
+        }
+        if let season { f.tvSeason = String(season) }
+        if let episode {
+            let e = try JSONDecoder().decode(Episode.self, from: episode)
+            if let name = e.name, !name.isEmpty { f.title = name }
+            if let overview = e.overview, !overview.isEmpty { f.setDescriptions(overview) }
+            if let date = e.air_date, date.count >= 4 { f.year = String(date.prefix(4)) }
+            let sn = e.season_number ?? season
+            let en = e.episode_number ?? episodeNumber
+            if let sn { f.tvSeason = String(sn) }
+            if let en { f.tvEpisodeNumber = String(en) }
+            if let sn, let en { f.tvEpisodeID = String(format: "S%02dE%02d", sn, en) }
+            // The episode's own director and writers, not the show's.
+            let crew = Credits(cast: nil, crew: e.crew)
+            f.directors = crew.names { $0.job == "Director" }
+            f.screenwriters = crew.names { writingJobs.contains($0.job ?? "") }
+        }
+        return f
+    }
+
+    static func rating(system: String, label: String) -> ContentRating? {
+        let label = label == "NR" ? "Unrated" : label
+        return ContentRating.all.first { $0.system == system && $0.label == label }
+    }
+}
+
+private extension TMDBClient.Credits {
+    func names(limit: Int = .max, _ include: (Person) -> Bool) -> String {
+        var seen = Set<String>()
+        return (crew ?? []).filter(include).map(\.name).filter { seen.insert($0).inserted }.prefix(limit).joined(separator: ", ")
+    }
+}
+
+extension MetadataFields {
+    fileprivate mutating func applyCredits(_ credits: TMDBClient.Credits?) {
+        guard let credits else { return }
+        cast = (credits.cast ?? []).prefix(TMDBClient.castLimit).map(\.name).joined(separator: ", ")
+        directors = credits.names { $0.job == "Director" }
+        screenwriters = credits.names { TMDBClient.writingJobs.contains($0.job ?? "") }
+        producers = credits.names(limit: 5) { $0.job == "Producer" }
+    }
+
+    /// The long description is the full overview; the short one is cut to 255 characters at a word.
+    mutating func setDescriptions(_ overview: String) {
+        let text = overview.trimmingCharacters(in: .whitespacesAndNewlines)
+        longDescription = text
+        guard text.count > 255 else { shortDescription = text; return }
+        var cut = String(text.prefix(254))
+        if let space = cut.lastIndex(of: " ") { cut = String(cut[..<space]) }
+        shortDescription = cut.trimmingCharacters(in: .punctuationCharacters.union(.whitespaces)) + "…"
+    }
+
+    /// Copies the non-empty fields of `other`. With `overwrite` false, only fields that are empty here change.
+    /// Media type always follows `other`, and artwork is left alone.
+    public mutating func fill(from other: MetadataFields, overwrite: Bool) {
+        kind = other.kind
+        let keys: [WritableKeyPath<MetadataFields, String>] = [
+            \.title, \.year, \.genre, \.shortDescription, \.longDescription, \.tvShow, \.tvSeason, \.tvEpisodeNumber,
+            \.tvEpisodeID, \.tvNetwork, \.ratingID, \.cast, \.directors, \.screenwriters, \.producers,
+        ]
+        for key in keys where !other[keyPath: key].isEmpty && (overwrite || self[keyPath: key].trimmingCharacters(in: .whitespaces).isEmpty) {
+            self[keyPath: key] = other[keyPath: key]
+        }
+    }
+}
+
+// MARK: Guessing from file names
+
+/// What a file name says about its contents, e.g. "Show.Name.S02E05.720p.mkv" or "Movie Title (2019).mp4".
+public struct FileNameGuess: Equatable, Sendable {
+    public var title: String
+    public var year: String?
+    public var season: Int?
+    public var episode: Int?
+    public var isTV: Bool { season != nil && episode != nil }
+
+    public init(title: String, year: String? = nil, season: Int? = nil, episode: Int? = nil) {
+        self.title = title
+        self.year = year
+        self.season = season
+        self.episode = episode
+    }
+
+    public init(fileName: String) {
+        var name = (fileName as NSString).deletingPathExtension
+        name = name.replacingOccurrences(of: #"[._]"#, with: " ", options: .regularExpression)
+        func match(_ pattern: String) -> [String]? {
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
+                  let m = regex.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)) else { return nil }
+            return (0..<m.numberOfRanges).map { i in Range(m.range(at: i), in: name).map { String(name[$0]) } ?? "" }
+        }
+        func clean(_ s: String) -> String {
+            s.replacingOccurrences(of: #"[\s\-\[\(]+$"#, with: "", options: .regularExpression)
+                .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces)
+        }
+        if let m = match(#"^(.*?)\bS(\d{1,2})\s?E(\d{1,3})\b"#) ?? match(#"^(.*?)\b(\d{1,2})x(\d{2,3})\b"#) {
+            var title = clean(m[1])
+            var year: String?
+            if let y = title.range(of: #"\s\(?((?:19|20)\d{2})\)?$"#, options: .regularExpression) {
+                year = title[y].filter(\.isNumber)
+                title = clean(String(title[..<y.lowerBound]))
+            }
+            self.init(title: title, year: year, season: Int(m[2]), episode: Int(m[3]))
+        } else if let m = match(#"^(.+)[\s\(\[]+((?:19|20)\d{2})(?:[\)\]\s]|$)"#) {
+            self.init(title: clean(m[1]), year: m[2])
+        } else {
+            self.init(title: clean(name))
+        }
+    }
+}
