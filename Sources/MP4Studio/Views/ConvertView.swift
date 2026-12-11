@@ -204,7 +204,7 @@ private struct ConvertDetail: View {
     @ViewBuilder private var metadataTab: some View {
         if item.settings.container.isMP4 {
             VStack(spacing: 0) {
-                MetadataForm(fields: $item.metadata)
+                MetadataForm(fields: $item.metadata, fileURL: item.file.url)
                 if item.metadataEdited {
                     Text("These tags are written with AtomicParsley after conversion.")
                         .font(.caption).foregroundStyle(.secondary).padding(.bottom, 4)

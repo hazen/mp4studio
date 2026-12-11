@@ -81,7 +81,7 @@ scripts/test.sh
 
 - Homebrew's ffmpeg is built without libass, so text subtitles (SRT/ASS) can't be burned in. Image subtitles (PGS/VobSub) can. For text burn-in, install an ffmpeg with libass (e.g. `brew tap homebrew-ffmpeg/ffmpeg && brew install homebrew-ffmpeg/ffmpeg/ffmpeg`) and select it in **Settings ▸ Tools**.
 - MP4 splitting uses ffmpeg's segmenter. On files with sparse subtitle tracks, MP4Box's `-split`/`-splits` stop after the first part but still exit successfully.
-- **Find Online…** in the Artwork section searches [The Movie Database](https://www.themoviedb.org) for movie, show and season posters. It needs a free TMDB API key, added in **Settings ▸ General** and stored in the keychain. Searching for other metadata, and TVDB, aren't included. This product uses the TMDB API but is not endorsed or certified by TMDB.
+- **Look Up Online…** at the top of the Metadata form searches [The Movie Database](https://www.themoviedb.org) and fills in the title, year, genre, descriptions, US rating, cast and crew, and for TV the show, network, and the episode's title, description, director and writers (give a season and episode). By default it only fills empty fields; turn on **Replace existing values** to overwrite. When a file has no tags, the search starts from its name (`Show.S01E02.mkv`, `Movie (2019).mp4`). **Find Online…** in the Artwork section opens the same search for movie, show and season posters. Both need a free TMDB API key, added in **Settings ▸ General** and stored in the keychain. TVDB isn't supported. This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 ## License
 

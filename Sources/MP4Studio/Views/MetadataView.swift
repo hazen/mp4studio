@@ -61,7 +61,7 @@ struct MetadataView: View {
                     if let entry = current {
                         VStack(spacing: 0) {
                             if entry.loaded {
-                                MetadataForm(fields: Binding(get: { entry.fields }, set: { entry.fields = $0 }), existingArtwork: entry.artwork)
+                                MetadataForm(fields: Binding(get: { entry.fields }, set: { entry.fields = $0 }), existingArtwork: entry.artwork, fileURL: entry.url)
                             } else {
                                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                             }
