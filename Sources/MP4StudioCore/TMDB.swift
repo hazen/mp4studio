@@ -285,16 +285,24 @@ extension MetadataFields {
         shortDescription = cut.trimmingCharacters(in: .punctuationCharacters.union(.whitespaces)) + "…"
     }
 
-    /// Copies the non-empty fields of `other`. With `overwrite` false, only fields that are empty here change.
-    /// Media type always follows `other`, and artwork is left alone.
+    /// Fields that say which movie or episode this is. A lookup always sets them, since the user picked the match,
+    /// and a title taken from a file or release name shouldn't survive it.
+    static let identityKeys: [WritableKeyPath<MetadataFields, String>] = [
+        \.title, \.year, \.tvShow, \.tvSeason, \.tvEpisodeNumber, \.tvEpisodeID,
+    ]
+
+    /// Copies the non-empty fields of `other`. Media type and the identity fields always follow `other`; with
+    /// `overwrite` false, the rest only change where they're empty here. Artwork is left alone.
     public mutating func fill(from other: MetadataFields, overwrite: Bool) {
         kind = other.kind
-        let keys: [WritableKeyPath<MetadataFields, String>] = [
-            \.title, \.year, \.genre, \.shortDescription, \.longDescription, \.tvShow, \.tvSeason, \.tvEpisodeNumber,
-            \.tvEpisodeID, \.tvNetwork, \.ratingID, \.cast, \.directors, \.screenwriters, \.producers,
+        let keys = Self.identityKeys + [
+            \.genre, \.shortDescription, \.longDescription, \.tvNetwork, \.ratingID,
+            \.cast, \.directors, \.screenwriters, \.producers,
         ]
-        for key in keys where !other[keyPath: key].isEmpty && (overwrite || self[keyPath: key].trimmingCharacters(in: .whitespaces).isEmpty) {
-            self[keyPath: key] = other[keyPath: key]
+        for key in keys where !other[keyPath: key].isEmpty {
+            if overwrite || Self.identityKeys.contains(key) || self[keyPath: key].trimmingCharacters(in: .whitespaces).isEmpty {
+                self[keyPath: key] = other[keyPath: key]
+            }
         }
     }
 }
