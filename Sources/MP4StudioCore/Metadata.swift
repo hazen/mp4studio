@@ -96,6 +96,12 @@ public struct MetadataFields: Codable, Equatable, Sendable {
             "--rDNSatom", rating?.atomValue ?? "", "name=iTunEXTC", "domain=com.apple.iTunes",
             "--rDNSatom", creditsPlist() ?? "", "name=iTunMOVI", "domain=com.apple.iTunes",
         ]
+        // The TV app shows the artist as a movie's Director and uses the show name for TV episodes.
+        switch kind {
+        case .movie: args += ["--artist", Self.names(directors).joined(separator: ", ")]
+        case .tvShow: args += ["--artist", tvShow]
+        default: break
+        }
         if removeArtwork || artworkPath != nil { args += ["--artwork", "REMOVE_ALL"] }
         if let artworkPath, !removeArtwork { args += ["--artwork", artworkPath] }
         return args
@@ -138,9 +144,11 @@ public struct MetadataFields: Codable, Equatable, Sendable {
         }
         var f = MetadataFields()
         var hasArtwork = false
+        var artist = ""
         for (name, value) in atoms {
             switch name {
             case "©nam": f.title = value
+            case "©ART": artist = value
             case "©day": f.year = String(value.prefix(4))
             case "©gen", "gnre": f.genre = value
             case "desc": f.shortDescription = value
@@ -157,6 +165,8 @@ public struct MetadataFields: Codable, Equatable, Sendable {
             default: break
             }
         }
+        // Files tagged by the TV app or iTunes may name the director only as the artist.
+        if f.kind == .movie && f.directors.isEmpty { f.directors = artist }
         return (f, hasArtwork)
     }
 

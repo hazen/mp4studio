@@ -46,6 +46,24 @@ struct UnitTests {
             "Atom \"covr\" contains: 1 piece of artwork\n"
         let (f, art) = MetadataFields.parse(atomicParsleyOutput: text)
         #expect(f.title == "My Title" && f.kind == .tvShow && f.ratingID == "mpaa|R" && f.cast == "A, B" && art)
+
+        let movie = MetadataFields.parse(atomicParsleyOutput: "Atom \"stik\" contains: Movie\nAtom \"©ART\" contains: Michael Mann\n").fields
+        #expect(movie.directors == "Michael Mann")
+    }
+
+    @Test func artistTagFollowsKind() {
+        var f = MetadataFields()
+        f.directors = "Lana Wachowski, Lilly Wachowski"
+        f.tvShow = "The Wire"
+        func artist() -> String? {
+            let args = f.atomicParsleyArguments()
+            return args.firstIndex(of: "--artist").map { args[$0 + 1] }
+        }
+        #expect(artist() == "Lana Wachowski, Lilly Wachowski")
+        f.kind = .tvShow
+        #expect(artist() == "The Wire")
+        f.kind = .homeVideo
+        #expect(artist() == nil)
     }
 
     @Test func mediaInfoParsing() {
@@ -110,15 +128,18 @@ struct UnitTests {
 
     @Test func metadataFillAndDescriptions() {
         var f = MetadataFields()
-        f.title = "Mine"
+        f.title = "Heat.1995.1080p.BluRay"
+        f.genre = "Mine"
+        f.cast = "Someone"
         var found = MetadataFields()
         found.kind = .tvShow
-        found.title = "Theirs"
-        found.genre = "Drama"
+        found.title = "Heat"
+        found.genre = "Crime"
+        found.directors = "Michael Mann"
         f.fill(from: found, overwrite: false)
-        #expect(f.title == "Mine" && f.genre == "Drama" && f.kind == .tvShow)
+        #expect(f.title == "Heat" && f.genre == "Mine" && f.cast == "Someone" && f.directors == "Michael Mann" && f.kind == .tvShow)
         f.fill(from: found, overwrite: true)
-        #expect(f.title == "Theirs")
+        #expect(f.genre == "Crime" && f.cast == "Someone")
 
         f.setDescriptions(String(repeating: "word ", count: 80))
         #expect(f.shortDescription.count <= 255 && f.shortDescription.hasSuffix("word…") && f.longDescription.count == 399)

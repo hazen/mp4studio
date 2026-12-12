@@ -138,7 +138,7 @@ struct OnlineLookupSheet: View {
                 Toggle("Artwork", isOn: $applyArtwork)
             }
             Toggle("Replace existing values", isOn: $overwrite)
-                .help("When off, only empty fields are filled in")
+                .help("When off, only empty fields are filled in. Title, year, show, season and episode always come from TMDB.")
                 .disabled(!applyDetails)
             Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
             Button("Apply") { Task { await apply() } }
